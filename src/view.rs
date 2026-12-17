@@ -78,16 +78,16 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
     pixels.fill(0);
     SetBkMode(dc, TRANSPARENT as _);
     SetTextColor(dc, WHITE);
-    let phase = app.timer.phase(Instant::now());
+    let left = app.timer.display_remaining(Instant::now());
     let period = app.timer.period;
     let digits = if period.is_multiple_of(10) { 2 } else { 3 };
-    let elapsed = format!(
+    let remaining = format!(
         "{}.{:0digits$}",
-        phase / 1000,
+        left / 1000,
         if digits == 2 {
-            phase % 1000 / 10
+            left % 1000 / 10
         } else {
-            phase % 1000
+            left % 1000
         }
     );
     let size = match seconds(period).len() {
@@ -97,7 +97,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
         8 => 48,
         _ => 43,
     };
-    label(dc, [0, -4, W, 86], size, &elapsed, false);
+    label(dc, [0, -4, W, 86], size, &remaining, false);
     let setting = seconds(period);
     let editing = app.input.is_some();
     let value = app.input.as_ref().unwrap_or(&setting);
@@ -135,7 +135,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
     GdiFlush();
     let mask: Vec<u8> = pixels.iter().map(|p| *p as u8).collect();
     let invalid = editing && parse_ms(value).is_none();
-    let progress = phase * (W - 40) as u64 / period;
+    let progress = left * (W - 40) as u64 / period;
     for y in 0..H {
         for x in 0..W {
             let i = (y * W + x) as usize;

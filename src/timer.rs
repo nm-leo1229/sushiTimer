@@ -49,8 +49,24 @@ impl Timer {
     fn elapsed(&self, now: Instant) -> Duration {
         self.held + self.started.map_or(Duration::ZERO, |t| now - t)
     }
-    pub fn phase(&self, now: Instant) -> u64 {
-        (self.elapsed(now).as_millis() % self.period as u128) as u64
+    pub fn remaining(&self, now: Instant) -> u64 {
+        let elapsed = self.elapsed(now).as_nanos();
+        let phase = elapsed % Duration::from_millis(self.period).as_nanos();
+        if elapsed > 0 && phase == 0 {
+            return 0;
+        }
+        self.period - (phase / 1_000_000) as u64
+    }
+    pub fn display_remaining(&self, now: Instant) -> u64 {
+        let left = self.remaining(now);
+        // Keep zero visible for one refresh without delaying the next cycle.
+        if self.period >= 500
+            && self.elapsed(now) >= Duration::from_millis(self.period)
+            && self.period - left < 17
+        {
+            return 0;
+        }
+        left
     }
     pub fn toggle(&mut self, now: Instant) {
         if self.running() {
@@ -82,12 +98,30 @@ mod tests {
         }
     }
     #[test]
-    fn late_frames_preserve_phase() {
+    fn countdown_repeats_without_drift() {
         let mut t = Timer::new(7081);
         let now = Instant::now();
+        assert_eq!(t.remaining(now), 7081);
         t.toggle(now);
-        assert_eq!(t.phase(now + Duration::from_millis(7081)), 0);
-        assert_eq!(t.phase(now + Duration::from_millis(7081 * 500 + 319)), 319);
+        for (ms, left) in [
+            (0, 7081),
+            (1, 7080),
+            (7080, 1),
+            (7081, 0),
+            (7082, 7080),
+            (7081 * 500 + 319, 6762),
+        ] {
+            assert_eq!(t.remaining(now + Duration::from_millis(ms)), left);
+        }
+    }
+    #[test]
+    fn zero_is_visible_without_extending_the_cycle() {
+        let mut t = Timer::new(7080);
+        let start = Instant::now();
+        t.toggle(start);
+        for (ms, left) in [(0, 7080), (7080, 0), (7090, 0), (7100, 7060), (14160, 0)] {
+            assert_eq!(t.display_remaining(start + Duration::from_millis(ms)), left);
+        }
     }
     #[test]
     fn pause_resume() {
@@ -95,8 +129,8 @@ mod tests {
         let start = Instant::now();
         t.toggle(start);
         t.toggle(start + Duration::from_millis(90));
-        assert_eq!(t.phase(start + Duration::from_secs(1)), 90);
+        assert_eq!(t.remaining(start + Duration::from_secs(1)), 10);
         t.toggle(start + Duration::from_secs(1));
-        assert_eq!(t.phase(start + Duration::from_millis(1020)), 10);
+        assert_eq!(t.remaining(start + Duration::from_millis(1020)), 90);
     }
 }
