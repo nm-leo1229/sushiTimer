@@ -58,8 +58,36 @@ unsafe fn label(dc: HDC, [x, y, width, height]: [i32; 4], size: i32, s: &str, sy
     DeleteObject(font);
 }
 
+fn countdown_text(left: u64, period: u64, tenths: bool) -> String {
+    if tenths {
+        // Don't display zero while a fraction of a second remains.
+        let ticks = left.div_ceil(100);
+        format!("{}.{}", ticks / 10, ticks % 10)
+    } else if period.is_multiple_of(10) {
+        format!("{}.{:02}", left / 1000, left % 1000 / 10)
+    } else {
+        format!("{}.{:03}", left / 1000, left % 1000)
+    }
+}
+
+#[test]
+fn tenths_do_not_show_zero_early() {
+    for (ms, expected) in [
+        (7081, "7.1"),
+        (1001, "1.1"),
+        (1000, "1.0"),
+        (900, "0.9"),
+        (1, "0.1"),
+        (0, "0.0"),
+    ] {
+        assert_eq!(countdown_text(ms, 7081, true), expected);
+    }
+    assert_eq!(countdown_text(7080, 7080, false), "7.08");
+    assert_eq!(countdown_text(7080, 7081, false), "7.080");
+}
+
 pub unsafe fn draw(hwnd: HWND, app: &App) {
-    let height = if app.panel { 348 } else { H };
+    let height = if app.panel { 392 } else { H };
     let dc = CreateCompatibleDC(null_mut());
     if dc.is_null() {
         return;
@@ -81,18 +109,15 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
     pixels.fill(0);
     SetBkMode(dc, TRANSPARENT as _);
     SetTextColor(dc, WHITE);
-    let left = app.timer.display_remaining(Instant::now());
+    let now = Instant::now();
+    let left = app.timer.display_remaining(now);
+    let numeral_color = if app.timer.warning_active(now) {
+        0xff4141
+    } else {
+        GREEN
+    };
     let period = app.timer.period;
-    let digits = if period.is_multiple_of(10) { 2 } else { 3 };
-    let remaining = format!(
-        "{}.{:0digits$}",
-        left / 1000,
-        if digits == 2 {
-            left % 1000 / 10
-        } else {
-            left % 1000
-        }
-    );
+    let remaining = countdown_text(left, period, app.settings.tenths);
     let size = match seconds(period).len() {
         0..=5 => 68,
         6 => 62,
@@ -167,11 +192,12 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
             &format!("{}%", app.settings.transparency),
             false,
         );
-        label(dc, [22, 265, 118, 38], 15, "초기화 후 시작", false);
+        label(dc, [22, 265, 144, 38], 15, "소수점 한 자리 표시", false);
+        label(dc, [22, 309, 118, 38], 15, "초기화 후 시작", false);
         let key = key_name(app.settings.key).unwrap_or_default();
         label(
             dc,
-            [150, 265, 95, 38],
+            [150, 309, 95, 38],
             16,
             if app.binding { "키 입력…" } else { &key },
             false,
@@ -183,7 +209,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
         } else {
             "다른 창에서도 작동합니다"
         };
-        label(dc, [14, 307, W - 28, 26], 12, hint, false);
+        label(dc, [14, 351, W - 28, 26], 12, hint, false);
     }
     GdiFlush();
     let mask: Vec<u8> = pixels.iter().map(|p| *p as u8).collect();
@@ -203,7 +229,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
                         }
                     }
                 }
-                pixels[i] = over((shadow / 17) << 24, GREEN, a);
+                pixels[i] = over((shadow / 17) << 24, numeral_color, a);
             } else if y >= H {
                 pixels[i] = panel_pixel(app, x, y, a);
             } else {
@@ -264,7 +290,7 @@ fn panel_pixel(app: &App, x: i32, y: i32, a: u32) -> u32 {
         let dy = y - y.clamp(t + radius, b - radius);
         dx * dx + dy * dy <= radius * radius
     };
-    if !inside(12, 122, W - 13, 341, 13) {
+    if !inside(12, 122, W - 13, 385, 13) {
         return 0;
     }
     let mut bg = over(0, 0x101820, 244);
@@ -281,18 +307,26 @@ fn panel_pixel(app: &App, x: i32, y: i32, a: u32) -> u32 {
     if (x - knob).pow(2) + (y - center).pow(2) <= 49 {
         bg = over(bg, WHITE, 255);
     }
-    if inside(150, 267, 245, 301, 8) {
+    if inside(198, 272, 242, 296, 12) {
+        let on = app.settings.tenths;
+        let center = if on { 230 } else { 210 };
+        bg = over(bg, if on { GREEN } else { 0x48545d }, 255);
+        if (x - center).pow(2) + (y - 284).pow(2) <= 81 {
+            bg = over(bg, if on { 0x101820 } else { WHITE }, 255);
+        }
+    }
+    if inside(150, 311, 245, 345, 8) {
         bg = over(bg, GREEN, if app.binding { 240 } else { 36 });
     }
-    let color = if y > 306 {
+    let color = if y > 350 {
         if app.save_failed {
             0xff998a
         } else {
             0xb6c5ce
         }
-    } else if y > 264 && x > 148 && app.binding {
+    } else if y > 308 && x > 148 && app.binding {
         0x101820
-    } else if (y < 167 && x < 48) || x > 185 || (y > 264 && x > 148) {
+    } else if (y < 167 && x < 48) || x > 185 || (y > 308 && x > 148) {
         GREEN
     } else {
         WHITE

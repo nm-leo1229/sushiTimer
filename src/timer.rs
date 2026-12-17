@@ -70,6 +70,10 @@ impl Timer {
         }
         left
     }
+    pub fn warning_active(&self, now: Instant) -> bool {
+        let cycle = self.elapsed(now).as_millis() / self.period as u128;
+        self.alerted_cycle == Some(cycle)
+    }
     pub fn take_alert(&mut self, now: Instant) -> bool {
         if !self.running() || self.period < 1000 {
             return false;
@@ -103,11 +107,16 @@ mod tests {
         let at = |ms| start + Duration::from_millis(ms);
         t.toggle(start);
         assert!(!t.take_alert(at(6080)));
+        assert!(!t.warning_active(at(6080)));
         assert!(t.take_alert(at(6086)));
+        assert!(t.warning_active(at(6086)));
         t.toggle(at(6090));
+        assert!(t.warning_active(at(6100)));
         assert!(!t.take_alert(at(6100)));
         t.toggle(at(6190));
         assert!(!t.take_alert(at(6200)));
+        assert!(t.warning_active(at(7180)));
+        assert!(!t.warning_active(at(7181)));
         assert!(!t.take_alert(at(13261)));
         assert!(t.take_alert(at(13262)));
     }

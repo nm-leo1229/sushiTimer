@@ -115,6 +115,8 @@ impl App {
                 if self.dragging.is_some() {
                     self.slide(x);
                 } else if (265..=305).contains(&y) {
+                    self.settings.tenths = !self.settings.tenths;
+                } else if (309..=349).contains(&y) {
                     self.binding = true;
                     self.input = None;
                 } else if y < 167 && x < 165 {

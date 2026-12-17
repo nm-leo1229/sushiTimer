@@ -7,6 +7,7 @@ pub struct Settings {
     pub period: u64,
     pub volume: u8,
     pub transparency: u8,
+    pub tenths: bool,
     pub key: u8,
 }
 impl Default for Settings {
@@ -15,6 +16,7 @@ impl Default for Settings {
             period: 7080,
             volume: 50,
             transparency: 0,
+            tenths: false,
             key: b'F',
         }
     }
@@ -44,6 +46,7 @@ impl Settings {
             match name {
                 "period_ms" if (1..=99_999_999).contains(&v) => s.period = v,
                 "volume" if v <= 100 => s.volume = v as u8,
+                "tenths" if v <= 1 => s.tenths = v == 1,
                 "transparency" if v <= MAX_TRANSPARENCY as u64 => s.transparency = v as u8,
                 "key" if v <= 255 && key_name(v as u8).is_some() => s.key = v as u8,
                 _ => {}
@@ -64,8 +67,12 @@ impl Settings {
         fs::write(
             &tmp,
             format!(
-                "period_ms={}\nvolume={}\nkey={}\ntransparency={}\n",
-                self.period, self.volume, self.key, self.transparency
+                "period_ms={}\nvolume={}\nkey={}\ntransparency={}\ntenths={}\n",
+                self.period,
+                self.volume,
+                self.key,
+                self.transparency,
+                u8::from(self.tenths)
             ),
         )?;
         fs::rename(tmp, path)
@@ -73,6 +80,7 @@ impl Settings {
 }
 #[test]
 fn settings_validation() {
+    assert!(Settings::decode("tenths=1").tenths);
     assert_eq!(
         Settings::decode("period_ms=0\nvolume=101\nkey=1\ntransparency=100"),
         Settings::default()
@@ -83,6 +91,7 @@ fn settings_validation() {
             period: 1234,
             volume: 0,
             transparency: 0,
+            tenths: false,
             key: 116
         }
     );
