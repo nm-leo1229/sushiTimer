@@ -59,7 +59,7 @@ unsafe fn label(dc: HDC, [x, y, width, height]: [i32; 4], size: i32, s: &str, sy
 }
 
 pub unsafe fn draw(hwnd: HWND, app: &App) {
-    let height = if app.panel { 284 } else { H };
+    let height = if app.panel { 348 } else { H };
     let dc = CreateCompatibleDC(null_mut());
     if dc.is_null() {
         return;
@@ -159,11 +159,19 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
             &format!("{}%", app.settings.volume),
             false,
         );
-        label(dc, [22, 201, 118, 38], 15, "초기화 후 시작", false);
+        label(dc, [20, 196, 118, 30], 15, "전체 UI 투명도", false);
+        label(
+            dc,
+            [187, 196, 64, 30],
+            16,
+            &format!("{}%", app.settings.transparency),
+            false,
+        );
+        label(dc, [22, 265, 118, 38], 15, "초기화 후 시작", false);
         let key = key_name(app.settings.key).unwrap_or_default();
         label(
             dc,
-            [150, 201, 95, 38],
+            [150, 265, 95, 38],
             16,
             if app.binding { "키 입력…" } else { &key },
             false,
@@ -175,7 +183,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
         } else {
             "다른 창에서도 작동합니다"
         };
-        label(dc, [14, 243, W - 28, 26], 12, hint, false);
+        label(dc, [14, 307, W - 28, 26], 12, hint, false);
     }
     GdiFlush();
     let mask: Vec<u8> = pixels.iter().map(|p| *p as u8).collect();
@@ -231,7 +239,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
         BlendFlags: 0,
-        SourceConstantAlpha: 255,
+        SourceConstantAlpha: ((255 * (100 - app.settings.transparency as u32) + 50) / 100) as u8,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
     UpdateLayeredWindow(
@@ -256,29 +264,35 @@ fn panel_pixel(app: &App, x: i32, y: i32, a: u32) -> u32 {
         let dy = y - y.clamp(t + radius, b - radius);
         dx * dx + dy * dy <= radius * radius
     };
-    if !inside(12, 122, W - 13, 277, 13) {
+    if !inside(12, 122, W - 13, 341, 13) {
         return 0;
     }
     let mut bg = over(0, 0x101820, 244);
-    let knob = 30 + (212 * app.settings.volume as i32 + 50) / 100;
-    if (178..=182).contains(&y) && (30..=242).contains(&x) {
+    let slider = if y < 212 {
+        Slider::Volume
+    } else {
+        Slider::Transparency
+    };
+    let (center, value, max) = slider.range(&app.settings);
+    let knob = 30 + (212 * value + max / 2) / max;
+    if (y - center).abs() <= 2 && (30..=242).contains(&x) {
         bg = over(bg, if x <= knob { GREEN } else { 0x48545d }, 255);
     }
-    if (x - knob).pow(2) + (y - 180).pow(2) <= 49 {
+    if (x - knob).pow(2) + (y - center).pow(2) <= 49 {
         bg = over(bg, WHITE, 255);
     }
-    if inside(150, 203, 245, 237, 8) {
+    if inside(150, 267, 245, 301, 8) {
         bg = over(bg, GREEN, if app.binding { 240 } else { 36 });
     }
-    let color = if y > 242 {
+    let color = if y > 306 {
         if app.save_failed {
             0xff998a
         } else {
             0xb6c5ce
         }
-    } else if y > 200 && x > 148 && app.binding {
+    } else if y > 264 && x > 148 && app.binding {
         0x101820
-    } else if (y < 167 && !(48..=185).contains(&x)) || (y > 200 && x > 148) {
+    } else if (y < 167 && x < 48) || x > 185 || (y > 264 && x > 148) {
         GREEN
     } else {
         WHITE

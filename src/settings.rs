@@ -1,9 +1,12 @@
 use std::{fs, io, path::PathBuf};
 
+pub const MAX_TRANSPARENCY: u8 = 90;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
     pub period: u64,
     pub volume: u8,
+    pub transparency: u8,
     pub key: u8,
 }
 impl Default for Settings {
@@ -11,6 +14,7 @@ impl Default for Settings {
         Self {
             period: 7080,
             volume: 50,
+            transparency: 0,
             key: b'F',
         }
     }
@@ -40,6 +44,7 @@ impl Settings {
             match name {
                 "period_ms" if (1..=99_999_999).contains(&v) => s.period = v,
                 "volume" if v <= 100 => s.volume = v as u8,
+                "transparency" if v <= MAX_TRANSPARENCY as u64 => s.transparency = v as u8,
                 "key" if v <= 255 && key_name(v as u8).is_some() => s.key = v as u8,
                 _ => {}
             }
@@ -59,8 +64,8 @@ impl Settings {
         fs::write(
             &tmp,
             format!(
-                "period_ms={}\nvolume={}\nkey={}\n",
-                self.period, self.volume, self.key
+                "period_ms={}\nvolume={}\nkey={}\ntransparency={}\n",
+                self.period, self.volume, self.key, self.transparency
             ),
         )?;
         fs::rename(tmp, path)
@@ -69,7 +74,7 @@ impl Settings {
 #[test]
 fn settings_validation() {
     assert_eq!(
-        Settings::decode("period_ms=0\nvolume=101\nkey=1"),
+        Settings::decode("period_ms=0\nvolume=101\nkey=1\ntransparency=100"),
         Settings::default()
     );
     assert_eq!(
@@ -77,6 +82,7 @@ fn settings_validation() {
         Settings {
             period: 1234,
             volume: 0,
+            transparency: 0,
             key: 116
         }
     );

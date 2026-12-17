@@ -24,6 +24,25 @@ use windows_sys::{
     },
 };
 
+#[derive(Clone, Copy, PartialEq)]
+enum Slider {
+    Volume,
+    Transparency,
+}
+
+impl Slider {
+    fn range(self, settings: &Settings) -> (i32, i32, i32) {
+        match self {
+            Self::Volume => (180, settings.volume as i32, 100),
+            Self::Transparency => (
+                244,
+                settings.transparency as i32,
+                settings::MAX_TRANSPARENCY as i32,
+            ),
+        }
+    }
+}
+
 struct App {
     timer: Timer,
     input: Option<String>,
@@ -31,7 +50,7 @@ struct App {
     settings: Settings,
     panel: bool,
     binding: bool,
-    dragging: bool,
+    dragging: Option<Slider>,
     down: bool,
     save_failed: bool,
 }
@@ -45,7 +64,7 @@ impl App {
             replace: false,
             panel: false,
             binding: false,
-            dragging: false,
+            dragging: None,
             down: false,
             save_failed: false,
         }
@@ -54,8 +73,14 @@ impl App {
         self.timer = Timer::new(self.timer.period);
         self.timer.toggle(now);
     }
-    fn volume(&mut self, x: i32) {
-        self.settings.volume = (((x - 30).clamp(0, 212) * 100 + 106) / 212) as u8;
+    fn slide(&mut self, x: i32) {
+        let Some(slider) = self.dragging else { return };
+        let (_, _, max) = slider.range(&self.settings);
+        let value = (((x - 30).clamp(0, 212) * max + 106) / 212) as u8;
+        match slider {
+            Slider::Volume => self.settings.volume = value,
+            Slider::Transparency => self.settings.transparency = value,
+        }
     }
     fn poll(&mut self, down: bool, now: Instant) -> bool {
         let pressed = down && !self.down;
@@ -84,10 +109,12 @@ impl App {
         self.binding = false;
         if y >= H {
             if self.panel {
-                if (167..=193).contains(&y) {
-                    self.dragging = true;
-                    self.volume(x);
-                } else if (201..=241).contains(&y) {
+                self.dragging = [Slider::Volume, Slider::Transparency]
+                    .into_iter()
+                    .find(|s| (s.range(&self.settings).0 - y).abs() <= 13);
+                if self.dragging.is_some() {
+                    self.slide(x);
+                } else if (265..=305).contains(&y) {
                     self.binding = true;
                     self.input = None;
                 } else if y < 167 && x < 165 {
@@ -179,22 +206,23 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as _, GetMessagePos() as _);
             } else {
                 update(hwnd, |a| a.click(lp as i16 as i32, y));
-                if APP.with_borrow(|a| a.dragging) {
+                if APP.with_borrow(|a| a.dragging.is_some()) {
                     SetCapture(hwnd);
                 }
             }
         }
-        WM_MOUSEMOVE if APP.with_borrow(|a| a.dragging) => {
-            update(hwnd, |a| a.volume(lp as i16 as i32))
+        WM_MOUSEMOVE if APP.with_borrow(|a| a.dragging.is_some()) => {
+            update(hwnd, |a| a.slide(lp as i16 as i32))
         }
-        WM_LBUTTONUP if APP.with_borrow(|a| a.dragging) => {
+        WM_LBUTTONUP if APP.with_borrow(|a| a.dragging.is_some()) => {
             APP.with_borrow_mut(|a| {
-                a.dragging = false;
-                sound::play(a.settings.volume)
+                if a.dragging.take() == Some(Slider::Volume) {
+                    sound::play(a.settings.volume)
+                }
             });
             ReleaseCapture();
         }
-        WM_CAPTURECHANGED => APP.with_borrow_mut(|a| a.dragging = false),
+        WM_CAPTURECHANGED => APP.with_borrow_mut(|a| a.dragging = None),
         WM_CHAR => update(hwnd, |a| {
             a.key(char::from_u32(wp as u32).unwrap_or_default())
         }),
@@ -216,7 +244,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             AppendMenuW(menu, MF_STRING, 1, w!("시작 / 일시정지\tSpace"));
             AppendMenuW(menu, MF_STRING, 2, w!("반복 시간 설정 (초)\tEnter"));
             AppendMenuW(menu, MF_STRING, 3, w!("정지 및 초기화"));
-            AppendMenuW(menu, MF_STRING, 5, w!("알림 및 단축키 설정"));
+            AppendMenuW(menu, MF_STRING, 5, w!("설정"));
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             AppendMenuW(menu, MF_STRING, 4, w!("종료\tAlt+F4"));
             let mut p = POINT::default();
@@ -335,4 +363,20 @@ fn shortcut_restarts_once_per_press_and_respects_editing() {
     app.poll(false, at(550));
     assert!(app.poll(true, at(560)));
     assert_eq!(app.timer.remaining(at(560)), 7080);
+}
+
+#[test]
+fn transparency_slider_is_independent_and_bounded() {
+    let mut app = App::new(Settings::default());
+    app.click(W - 30, BAR + 10);
+    app.click(136, 244);
+    assert_eq!(app.settings.transparency, 45);
+    app.slide(300);
+    assert_eq!(app.settings.transparency, 90);
+    app.slide(-10);
+    assert_eq!(app.settings.transparency, 0);
+    assert_eq!(app.settings.volume, 50);
+    app.click(242, 180);
+    assert_eq!(app.settings.volume, 100);
+    assert_eq!(app.settings.transparency, 0);
 }
