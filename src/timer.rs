@@ -32,6 +32,7 @@ pub struct Timer {
     pub period: u64,
     started: Option<Instant>,
     held: Duration,
+    alerted_cycle: Option<u128>,
 }
 
 impl Timer {
@@ -41,6 +42,7 @@ impl Timer {
             period,
             started: None,
             held: Duration::ZERO,
+            alerted_cycle: None,
         }
     }
     pub fn running(&self) -> bool {
@@ -68,6 +70,19 @@ impl Timer {
         }
         left
     }
+    pub fn take_alert(&mut self, now: Instant) -> bool {
+        if !self.running() || self.period < 1000 {
+            return false;
+        }
+        let ms = self.elapsed(now).as_millis();
+        let period = self.period as u128;
+        let cycle = ms / period;
+        if ms % period < period - 1000 || self.alerted_cycle == Some(cycle) {
+            return false;
+        }
+        self.alerted_cycle = Some(cycle);
+        true
+    }
     pub fn toggle(&mut self, now: Instant) {
         if self.running() {
             self.held = self.elapsed(now);
@@ -81,6 +96,32 @@ impl Timer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_alert_per_cycle_even_when_frames_skip_and_pause() {
+        let mut t = Timer::new(7081);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        t.toggle(start);
+        assert!(!t.take_alert(at(6080)));
+        assert!(t.take_alert(at(6086)));
+        t.toggle(at(6090));
+        assert!(!t.take_alert(at(6100)));
+        t.toggle(at(6190));
+        assert!(!t.take_alert(at(6200)));
+        assert!(!t.take_alert(at(13261)));
+        assert!(t.take_alert(at(13262)));
+    }
+    #[test]
+    fn short_periods() {
+        let now = Instant::now();
+        for period in [999, 1000] {
+            let mut t = Timer::new(period);
+            assert!(!t.take_alert(now));
+            t.toggle(now);
+            assert_eq!(t.take_alert(now), period == 1000);
+            assert_eq!(t.take_alert(now + Duration::from_secs(1)), period == 1000);
+        }
+    }
     #[test]
     fn decimal_input() {
         for (s, ms) in [

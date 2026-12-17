@@ -16,7 +16,9 @@ fn over(dst: u32, color: u32, a: u32) -> u32 {
 }
 
 unsafe fn label(dc: HDC, [x, y, width, height]: [i32; 4], size: i32, s: &str, symbol: bool) {
-    let face = if symbol {
+    let face = if !symbol && !s.is_ascii() {
+        w!("Malgun Gothic")
+    } else if symbol {
         w!("Segoe UI Symbol")
     } else {
         w!("Segoe UI")
@@ -57,6 +59,7 @@ unsafe fn label(dc: HDC, [x, y, width, height]: [i32; 4], size: i32, s: &str, sy
 }
 
 pub unsafe fn draw(hwnd: HWND, app: &App) {
+    let height = if app.panel { 284 } else { H };
     let dc = CreateCompatibleDC(null_mut());
     if dc.is_null() {
         return;
@@ -64,7 +67,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
     let mut info = BITMAPINFO::default();
     info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as _;
     info.bmiHeader.biWidth = W;
-    info.bmiHeader.biHeight = -H;
+    info.bmiHeader.biHeight = -height;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     let mut ptr = null_mut();
@@ -74,7 +77,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
         return;
     }
     let old = SelectObject(dc, bitmap);
-    let pixels = std::slice::from_raw_parts_mut(ptr.cast::<u32>(), (W * H) as usize);
+    let pixels = std::slice::from_raw_parts_mut(ptr.cast::<u32>(), (W * height) as usize);
     pixels.fill(0);
     SetBkMode(dc, TRANSPARENT as _);
     SetTextColor(dc, WHITE);
@@ -103,7 +106,12 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
     let value = app.input.as_ref().unwrap_or(&setting);
     label(
         dc,
-        [48, BAR, W - 96, 34],
+        [
+            if editing { 48 } else { 75 },
+            BAR,
+            if editing { W - 96 } else { 122 },
+            34,
+        ],
         19,
         if value.is_empty() {
             "0.001 – 99999.999"
@@ -127,16 +135,53 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
     );
     label(
         dc,
-        [W - 52, BAR, 36, 34],
+        [if editing { W - 52 } else { W - 84 }, BAR, 36, 34],
         20,
         if editing { "×" } else { "↺" },
         true,
     );
+    if !editing {
+        label(
+            dc,
+            [W - 52, BAR, 36, 34],
+            20,
+            if app.panel { "×" } else { "⚙" },
+            true,
+        );
+    }
+    if app.panel {
+        label(dc, [21, 132, 28, 30], 14, "▶", true);
+        label(dc, [48, 132, 78, 30], 15, "알림 볼륨", false);
+        label(
+            dc,
+            [187, 132, 64, 30],
+            16,
+            &format!("{}%", app.settings.volume),
+            false,
+        );
+        label(dc, [22, 201, 118, 38], 15, "초기화 후 시작", false);
+        let key = key_name(app.settings.key).unwrap_or_default();
+        label(
+            dc,
+            [150, 201, 95, 38],
+            16,
+            if app.binding { "키 입력…" } else { &key },
+            false,
+        );
+        let hint = if app.save_failed {
+            "설정 저장 실패"
+        } else if app.binding {
+            "영문 · 숫자 · F1–F12   /   Esc 취소"
+        } else {
+            "다른 창에서도 작동합니다"
+        };
+        label(dc, [14, 243, W - 28, 26], 12, hint, false);
+    }
     GdiFlush();
     let mask: Vec<u8> = pixels.iter().map(|p| *p as u8).collect();
     let invalid = editing && parse_ms(value).is_none();
     let progress = left * (W - 40) as u64 / period;
-    for y in 0..H {
+    for y in 0..height {
         for x in 0..W {
             let i = (y * W + x) as usize;
             let a = mask[i] as u32;
@@ -151,6 +196,8 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
                     }
                 }
                 pixels[i] = over((shadow / 17) << 24, GREEN, a);
+            } else if y >= H {
+                pixels[i] = panel_pixel(app, x, y, a);
             } else {
                 let dx = x - x.clamp(21, W - 22);
                 let dy = y - y.clamp(BAR + 9, BAR + 25);
@@ -172,7 +219,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
                 }
                 let color = if editing && invalid {
                     0xff998a
-                } else if x < 52 || (editing && x < W - 52) {
+                } else if x < 52 || (editing && x < W - 52) || (app.panel && x >= W - 52) {
                     GREEN
                 } else {
                     WHITE
@@ -191,7 +238,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
         hwnd,
         null_mut(),
         null(),
-        &SIZE { cx: W, cy: H },
+        &SIZE { cx: W, cy: height },
         dc,
         &POINT::default(),
         0,
@@ -201,4 +248,40 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
     SelectObject(dc, old);
     DeleteObject(bitmap);
     DeleteDC(dc);
+}
+
+fn panel_pixel(app: &App, x: i32, y: i32, a: u32) -> u32 {
+    let inside = |l: i32, t: i32, r: i32, b: i32, radius: i32| {
+        let dx = x - x.clamp(l + radius, r - radius);
+        let dy = y - y.clamp(t + radius, b - radius);
+        dx * dx + dy * dy <= radius * radius
+    };
+    if !inside(12, 122, W - 13, 277, 13) {
+        return 0;
+    }
+    let mut bg = over(0, 0x101820, 244);
+    let knob = 30 + (212 * app.settings.volume as i32 + 50) / 100;
+    if (178..=182).contains(&y) && (30..=242).contains(&x) {
+        bg = over(bg, if x <= knob { GREEN } else { 0x48545d }, 255);
+    }
+    if (x - knob).pow(2) + (y - 180).pow(2) <= 49 {
+        bg = over(bg, WHITE, 255);
+    }
+    if inside(150, 203, 245, 237, 8) {
+        bg = over(bg, GREEN, if app.binding { 240 } else { 36 });
+    }
+    let color = if y > 242 {
+        if app.save_failed {
+            0xff998a
+        } else {
+            0xb6c5ce
+        }
+    } else if y > 200 && x > 148 && app.binding {
+        0x101820
+    } else if (y < 167 && !(48..=185).contains(&x)) || (y > 200 && x > 148) {
+        GREEN
+    } else {
+        WHITE
+    };
+    over(bg, color, a)
 }

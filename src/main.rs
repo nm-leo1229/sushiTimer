@@ -1,7 +1,10 @@
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case)]
+mod settings;
+mod sound;
 mod timer;
 mod view;
+use settings::{key_name, Settings};
 use std::{
     cell::RefCell,
     ptr::{null, null_mut},
@@ -9,6 +12,9 @@ use std::{
 };
 use timer::{parse_ms, seconds, Timer};
 use view::{BAR, H, W};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, ReleaseCapture, SetCapture,
+};
 use windows_sys::{
     core::w,
     Win32::{
@@ -22,10 +28,45 @@ struct App {
     timer: Timer,
     input: Option<String>,
     replace: bool,
+    settings: Settings,
+    panel: bool,
+    binding: bool,
+    dragging: bool,
+    down: bool,
+    save_failed: bool,
 }
 
 impl App {
+    fn new(settings: Settings) -> Self {
+        Self {
+            timer: Timer::new(settings.period),
+            settings,
+            input: None,
+            replace: false,
+            panel: false,
+            binding: false,
+            dragging: false,
+            down: false,
+            save_failed: false,
+        }
+    }
+    fn restart(&mut self, now: Instant) {
+        self.timer = Timer::new(self.timer.period);
+        self.timer.toggle(now);
+    }
+    fn volume(&mut self, x: i32) {
+        self.settings.volume = (((x - 30).clamp(0, 212) * 100 + 106) / 212) as u8;
+    }
+    fn poll(&mut self, down: bool, now: Instant) -> bool {
+        let pressed = down && !self.down;
+        self.down = down;
+        if pressed && !self.binding && self.input.is_none() {
+            self.restart(now);
+        }
+        self.timer.running()
+    }
     fn edit(&mut self) {
+        self.binding = false;
         self.input = Some(seconds(self.timer.period));
         self.replace = true;
     }
@@ -39,14 +80,33 @@ impl App {
             self.input = None;
         }
     }
-    fn click(&mut self, x: i32) {
+    fn click(&mut self, x: i32, y: i32) {
+        self.binding = false;
+        if y >= H {
+            if self.panel {
+                if (167..=193).contains(&y) {
+                    self.dragging = true;
+                    self.volume(x);
+                } else if (201..=241).contains(&y) {
+                    self.binding = true;
+                    self.input = None;
+                } else if y < 167 && x < 165 {
+                    sound::play(self.settings.volume);
+                }
+            }
+            return;
+        }
+        if x >= W - 52 && self.input.is_none() {
+            self.panel = !self.panel;
+            return;
+        }
         if x < 54 {
             if self.input.is_some() {
                 self.accept()
             } else {
                 self.timer.toggle(Instant::now())
             }
-        } else if x >= W - 54 {
+        } else if x >= W - 52 || (x >= W - 85 && self.input.is_none()) {
             if self.input.take().is_none() {
                 self.timer = Timer::new(self.timer.period)
             }
@@ -80,7 +140,7 @@ impl App {
             match c {
                 ' ' => self.timer.toggle(Instant::now()),
                 '\r' => self.edit(),
-                'r' | 'R' => self.timer = Timer::new(self.timer.period),
+                '\x1b' => self.panel = false,
                 '0'..='9' | '.' => {
                     self.edit();
                     self.key(c)
@@ -92,19 +152,19 @@ impl App {
 }
 
 thread_local! {
-    static APP:RefCell<App>=RefCell::new(App{timer:Timer::new(7080),input:None,replace:false});
+    static APP:RefCell<App>=RefCell::new(App::new(Settings::load()));
 }
 
 unsafe fn update(hwnd: HWND, action: impl FnOnce(&mut App)) {
     APP.with_borrow_mut(|app| {
-        let running = app.timer.running();
+        let old = app.settings;
         action(app);
-        if running != app.timer.running() {
-            if running {
-                KillTimer(hwnd, 1);
-            } else {
-                SetTimer(hwnd, 1, 10, None);
-            }
+        app.settings.period = app.timer.period;
+        if old != app.settings {
+            app.save_failed = app.settings.save().is_err();
+        }
+        if app.timer.take_alert(Instant::now()) {
+            sound::play(app.settings.volume);
         }
     });
     APP.with_borrow(|app| view::draw(hwnd, app));
@@ -113,23 +173,50 @@ unsafe fn update(hwnd: HWND, action: impl FnOnce(&mut App)) {
 unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_LBUTTONDOWN => {
-            if ((lp >> 16) as i16) < BAR as i16 {
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            let y = (lp >> 16) as i16 as i32;
+            if y < BAR {
+                ReleaseCapture();
                 SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as _, GetMessagePos() as _);
             } else {
-                update(hwnd, |a| a.click(lp as i16 as i32));
+                update(hwnd, |a| a.click(lp as i16 as i32, y));
+                if APP.with_borrow(|a| a.dragging) {
+                    SetCapture(hwnd);
+                }
             }
         }
+        WM_MOUSEMOVE if APP.with_borrow(|a| a.dragging) => {
+            update(hwnd, |a| a.volume(lp as i16 as i32))
+        }
+        WM_LBUTTONUP if APP.with_borrow(|a| a.dragging) => {
+            APP.with_borrow_mut(|a| {
+                a.dragging = false;
+                sound::play(a.settings.volume)
+            });
+            ReleaseCapture();
+        }
+        WM_CAPTURECHANGED => APP.with_borrow_mut(|a| a.dragging = false),
         WM_CHAR => update(hwnd, |a| {
             a.key(char::from_u32(wp as u32).unwrap_or_default())
         }),
-        WM_KILLFOCUS => update(hwnd, |a| a.input = None),
-        WM_TIMER => APP.with_borrow(|a| view::draw(hwnd, a)),
+        WM_KILLFOCUS => update(hwnd, |a| {
+            a.input = None;
+            a.binding = false;
+        }),
+        WM_TIMER => {
+            let redraw = APP.with_borrow_mut(|a| {
+                let down = GetAsyncKeyState(a.settings.key as i32) < 0;
+                a.poll(down, Instant::now())
+            });
+            if redraw {
+                update(hwnd, |_| {});
+            }
+        }
         WM_RBUTTONUP => {
             let menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING, 1, w!("시작 / 일시정지\tSpace"));
             AppendMenuW(menu, MF_STRING, 2, w!("반복 시간 설정 (초)\tEnter"));
-            AppendMenuW(menu, MF_STRING, 3, w!("초기화\tR"));
+            AppendMenuW(menu, MF_STRING, 3, w!("정지 및 초기화"));
+            AppendMenuW(menu, MF_STRING, 5, w!("알림 및 단축키 설정"));
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             AppendMenuW(menu, MF_STRING, 4, w!("종료\tAlt+F4"));
             let mut p = POINT::default();
@@ -142,11 +229,13 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             } else if cmd != 0 {
                 update(hwnd, |a| {
                     a.input = None;
-                    a.click(match cmd {
-                        1 => 20,
-                        2 => W / 2,
-                        _ => W - 30,
-                    })
+                    a.binding = false;
+                    match cmd {
+                        1 => a.timer.toggle(Instant::now()),
+                        2 => a.edit(),
+                        3 => a.timer = Timer::new(a.timer.period),
+                        _ => a.panel = !a.panel,
+                    }
                 })
             }
         }
@@ -190,12 +279,60 @@ fn main() {
             );
             return;
         }
-        update(hwnd, |_| {});
+        update(hwnd, |a| {
+            a.down = GetAsyncKeyState(a.settings.key as i32) < 0
+        });
+        SetTimer(hwnd, 1, 10, None);
         ShowWindow(hwnd, SW_SHOW);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_KEYDOWN {
+                let key = msg.wParam as u8;
+                if APP.with_borrow(|a| a.binding) {
+                    update(hwnd, |a| {
+                        if key == 27 {
+                            a.binding = false;
+                        } else if key_name(key).is_some() {
+                            a.settings.key = key;
+                            a.down = true;
+                            a.binding = false;
+                        }
+                    });
+                    continue;
+                }
+                if APP.with_borrow(|a| a.input.is_none() && key == a.settings.key) {
+                    if msg.lParam & (1 << 30) == 0 {
+                        update(hwnd, |a| {
+                            a.poll(true, Instant::now());
+                        });
+                    }
+                    continue;
+                }
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
     }
+}
+
+#[test]
+fn shortcut_restarts_once_per_press_and_respects_editing() {
+    let mut app = App::new(Settings::default());
+    let now = Instant::now();
+    let at = |ms| now + std::time::Duration::from_millis(ms);
+    assert_eq!(app.settings.key, b'F');
+    assert!(app.poll(true, now));
+    assert!(app.poll(true, at(500)));
+    assert_eq!(app.timer.remaining(at(500)), 6580);
+    app.poll(false, at(501));
+    app.poll(true, at(510));
+    assert_eq!(app.timer.remaining(at(510)), 7080);
+    app.timer.toggle(at(520));
+    app.poll(false, at(530));
+    app.edit();
+    assert!(!app.poll(true, at(540)));
+    app.input = None;
+    app.poll(false, at(550));
+    assert!(app.poll(true, at(560)));
+    assert_eq!(app.timer.remaining(at(560)), 7080);
 }
