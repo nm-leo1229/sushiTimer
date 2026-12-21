@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case)]
+mod diag;
 mod settings;
 mod sound;
 mod timer;
@@ -86,6 +87,7 @@ impl App {
         let pressed = down && !self.down;
         self.down = down;
         if pressed && !self.binding && self.input.is_none() {
+            diag::event("shortcut_restart");
             self.restart(now);
         }
         self.timer.running()
@@ -98,6 +100,7 @@ impl App {
     fn accept(&mut self) {
         if let Some(ms) = self.input.as_deref().and_then(parse_ms) {
             let running = self.timer.running();
+            diag::event("period_change");
             self.timer = Timer::new(ms);
             if running {
                 self.timer.toggle(Instant::now())
@@ -193,6 +196,7 @@ unsafe fn update(hwnd: HWND, action: impl FnOnce(&mut App)) {
             app.save_failed = app.settings.save().is_err();
         }
         if app.timer.take_alert(Instant::now()) {
+            diag::event("alert");
             sound::play(app.settings.volume);
         }
     });
@@ -276,6 +280,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
 }
 
 fn main() {
+    diag::init();
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let class = WNDCLASSW {

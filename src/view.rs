@@ -268,7 +268,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
         SourceConstantAlpha: ((255 * (100 - app.settings.transparency as u32) + 50) / 100) as u8,
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
-    UpdateLayeredWindow(
+    let ok = UpdateLayeredWindow(
         hwnd,
         null_mut(),
         null(),
@@ -281,6 +281,7 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
     );
     SelectObject(dc, old);
     DeleteObject(bitmap);
+    diag::frame(&app.timer, now, &remaining, ok != 0);
     DeleteDC(dc);
 }
 

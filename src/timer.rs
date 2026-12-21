@@ -48,7 +48,7 @@ impl Timer {
     pub fn running(&self) -> bool {
         self.started.is_some()
     }
-    fn elapsed(&self, now: Instant) -> Duration {
+    pub(crate) fn elapsed(&self, now: Instant) -> Duration {
         self.held + self.started.map_or(Duration::ZERO, |t| now - t)
     }
     pub fn remaining(&self, now: Instant) -> u64 {
