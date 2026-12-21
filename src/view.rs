@@ -87,7 +87,7 @@ fn tenths_do_not_show_zero_early() {
 }
 
 pub unsafe fn draw(hwnd: HWND, app: &App) {
-    let height = if app.panel { 392 } else { H };
+    let height = if app.panel { 436 } else { H };
     let dc = CreateCompatibleDC(null_mut());
     if dc.is_null() {
         return;
@@ -193,23 +193,39 @@ pub unsafe fn draw(hwnd: HWND, app: &App) {
             false,
         );
         label(dc, [22, 265, 144, 38], 15, "소수점 한 자리 표시", false);
-        label(dc, [22, 309, 118, 38], 15, "초기화 후 시작", false);
-        let key = key_name(app.settings.key).unwrap_or_default();
-        label(
-            dc,
-            [150, 309, 95, 38],
-            16,
-            if app.binding { "키 입력…" } else { &key },
-            false,
-        );
+        for (y, title, action, code) in [
+            (309, "초기화 후 시작", Shortcut::Restart, app.settings.key),
+            (
+                353,
+                "시작 / 일시정지",
+                Shortcut::Pause,
+                app.settings.pause_key,
+            ),
+        ] {
+            label(dc, [22, y, 118, 38], 15, title, false);
+            let key = key_name(code).unwrap_or_default();
+            label(
+                dc,
+                [150, y, 95, 38],
+                16,
+                if app.binding == Some(action) {
+                    "키 입력…"
+                } else {
+                    &key
+                },
+                false,
+            );
+        }
         let hint = if app.save_failed {
             "설정 저장 실패"
-        } else if app.binding {
-            "영문 · 숫자 · F1–F12   /   Esc 취소"
+        } else if app.binding.is_some() && app.conflict {
+            "이미 사용 중인 키입니다"
+        } else if app.binding.is_some() {
+            "영문 · 숫자 · F1–F12 · Space / Esc 취소"
         } else {
             "다른 창에서도 작동합니다"
         };
-        label(dc, [14, 351, W - 28, 26], 12, hint, false);
+        label(dc, [14, 395, W - 28, 26], 12, hint, false);
     }
     GdiFlush();
     let mask: Vec<u8> = pixels.iter().map(|p| *p as u8).collect();
@@ -290,7 +306,7 @@ fn panel_pixel(app: &App, x: i32, y: i32, a: u32) -> u32 {
         let dy = y - y.clamp(t + radius, b - radius);
         dx * dx + dy * dy <= radius * radius
     };
-    if !inside(12, 122, W - 13, 385, 13) {
+    if !inside(12, 122, W - 13, 429, 13) {
         return 0;
     }
     let mut bg = over(0, 0x101820, 244);
@@ -315,16 +331,22 @@ fn panel_pixel(app: &App, x: i32, y: i32, a: u32) -> u32 {
             bg = over(bg, if on { 0x101820 } else { WHITE }, 255);
         }
     }
-    if inside(150, 311, 245, 345, 8) {
-        bg = over(bg, GREEN, if app.binding { 240 } else { 36 });
+    let active = app.binding
+        == Some(if y < 351 {
+            Shortcut::Restart
+        } else {
+            Shortcut::Pause
+        });
+    if inside(150, 311, 245, 345, 8) || inside(150, 355, 245, 389, 8) {
+        bg = over(bg, GREEN, if active { 240 } else { 36 });
     }
-    let color = if y > 350 {
-        if app.save_failed {
+    let color = if y > 394 {
+        if app.save_failed || (app.binding.is_some() && app.conflict) {
             0xff998a
         } else {
             0xb6c5ce
         }
-    } else if y > 308 && x > 148 && app.binding {
+    } else if y > 308 && x > 148 && active {
         0x101820
     } else if (y < 167 && x < 48) || x > 185 || (y > 308 && x > 148) {
         GREEN
